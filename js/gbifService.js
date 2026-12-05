@@ -12,6 +12,92 @@ export class BiodiversityService {
     this.cache = new Map();
   }
 
+  mapTaxonomyToGroup(tax) {
+    const cls = String(tax?.class || '').toLowerCase();
+    const ord = String(tax?.order || '').toLowerCase();
+    if (ord.includes('monotrem')) return 'Monotremata';
+    if (ord.includes('serpentes')) return 'Serpentes';
+    if (ord.includes('cetacea') || ord.includes('sirenia') || cls.includes('actinopterygii') || cls.includes('chondrichthyes') || cls.includes('cephalopoda')) return 'Marine';
+    if (cls === 'mammalia') return 'Mammalia';
+    if (cls === 'aves') return 'Aves';
+    if (cls === 'reptilia') return 'Reptilia';
+    if (cls === 'amphibia') return 'Amphibia';
+    if (cls === 'insecta') return 'Insecta';
+    return 'Animalia';
+  }
+
+  /**
+   * Look up verified taxonomy, summary & photo from GBIF + Wikipedia for Add Animal auto-fill
+   */
+  async lookupTaxonAutofill(query) {
+    const q = String(query || '').trim();
+    if (!q || q.length < 2) {
+      throw new Error('Enter at least 2 characters in Common Name or Scientific Name first.');
+    }
+
+    let bestGbif = null;
+    try {
+      const gbifUrl = `${this.gbifBaseUrl}/search?q=${encodeURIComponent(q)}&datasetKey=d7dddbf4-2cf0-4f39-9b2a-bb099caae36c&limit=6`;
+      const res = await fetch(gbifUrl, { headers: { Accept: 'application/json' } });
+      if (res.ok) {
+        const data = await res.json();
+        const animalHits = (data.results || []).filter((r) => !r.kingdom || r.kingdom === 'Animalia');
+        bestGbif = animalHits.find((r) => String(r.rank || '').toUpperCase() === 'SPECIES') || animalHits[0] || null;
+      }
+    } catch (err) {
+      console.warn('GBIF autofill lookup skipped:', err);
+    }
+
+    const wikiCandidates = [];
+    if (bestGbif?.canonicalName) wikiCandidates.push(bestGbif.canonicalName);
+    if (bestGbif?.scientificName) wikiCandidates.push(bestGbif.scientificName);
+    wikiCandidates.push(q);
+
+    let wikiData = null;
+    for (const candidate of [...new Set(wikiCandidates.filter(Boolean))]) {
+      try {
+        const wikiUrl = `${this.wikiBaseUrl}/${encodeURIComponent(candidate.replace(/\s+/g, '_'))}`;
+        const wikiRes = await fetch(wikiUrl);
+        if (wikiRes.ok) {
+          const parsed = await wikiRes.json();
+          if (parsed && (parsed.extract || parsed.thumbnail?.source)) {
+            wikiData = parsed;
+            break;
+          }
+        }
+      } catch {}
+    }
+
+    if (!bestGbif && !wikiData) {
+      throw new Error(`No verified GBIF or Wikipedia match found for "${q}".`);
+    }
+
+    const taxonomy = {
+      kingdom: bestGbif?.kingdom || 'Animalia',
+      phylum: bestGbif?.phylum || '',
+      class: bestGbif?.class || '',
+      order: bestGbif?.order || '',
+      family: bestGbif?.family || '',
+      genus: bestGbif?.genus || ''
+    };
+
+    const imageUrl = wikiData?.thumbnail?.source || wikiData?.originalimage?.source || '';
+    const linkUrl = wikiData?.content_urls?.desktop?.page
+      || (bestGbif?.key ? `https://www.gbif.org/species/${bestGbif.key}` : '');
+
+    return {
+      commonName: bestGbif?.vernacularName || wikiData?.title || q,
+      scientificName: bestGbif?.canonicalName || bestGbif?.species || '',
+      category: this.mapTaxonomyToGroup(taxonomy),
+      order: taxonomy.order || '',
+      family: taxonomy.family || '',
+      description: wikiData?.extract || '',
+      imageUrl,
+      linkUrl,
+      linkLabel: wikiData ? 'Wikipedia' : 'GBIF Taxon'
+    };
+  }
+
   /**
    * Search species by common or scientific name
    * @param {string} query 

@@ -1,30 +1,37 @@
 # TerraFauna
 
-An interactive static web atlas for comparative zoology, evolutionary taxonomy, IUCN conservation status tracking, and verified wildlife bioacoustics.
+An interactive static web atlas and offline-ready wildlife field lab for comparative zoology, evolutionary taxonomy, IUCN conservation tracking, and real bioacoustic signal analysis.
 
 ## Overview
 
-TerraFauna organizes curated taxonomic profiles along a scroll-driven botanical evolutionary tree, paired with an interactive taxonomic database drawer, species specimen inspection modal, live search and IUCN status filtering, and authentic field recordings.
+TerraFauna organizes curated taxonomic profiles along a scroll-driven botanical evolutionary tree, paired with an interactive database & filter drawer, deep zoological dossiers, live FFT oscilloscope/spectrogram scopes, side-by-side species comparison, life-list sighting tracking, and offline browser storage.
 
 ### Highlights
 
-- **Curated Species Catalog**: 116 curated taxa spanning mammals, domestic species and breeds, birds, reptiles, amphibians, marine fauna, monotremes, and insects.
-- **Personal Custom Entries (`Add Animal`)**: Add your own animal notes, compressed device photos or image URLs, device audio uploads or audio URLs, and attached reference links saved privately in your browser's storage (`localStorage` & `IndexedDB`) on your device—never modifying the global catalog.
-- **Authentic Wildlife Audio**: 66 local field recordings stored in `audio/` with playback controls synced directly to the navigation drawer (`Play`, `Pause`, `Stop`). Species without a verified local recording explicitly display playback unavailable rather than using fabricated sound.
-- **Interactive Inspection**: Taxonomic classification, IUCN conservation breakdown (`CR`, `EN`, `VU`, `NT`, `LC`, `DD`), habitat and trophic profiles, evolutionary tree navigation, and live GBIF record enrichment where available.
-- **Themes & Display Modes**: Dark and light themes with a toggleable frosted-glass (`Glossy`) surface mode and responsive layouts across desktop and mobile viewports.
+- **Curated Species Catalog**: 116 curated taxa spanning mammals, domestic species & breeds, birds, reptiles, snakes, amphibians, marine fauna, monotremes, and insects.
+- **Wildlife Field Lab (`Workspace → Field Lab`)**:
+  - **Call ID Quiz**: Blind acoustic identification quiz with spectrum/taxonomy/biome clues, live oscilloscope & spectrogram scopes, and persistent streak/accuracy tracking.
+  - **Sound Matcher**: Browser-native microphone capture or audio upload using a Hann-windowed radix-2 FFT (`js/soundAnalyzer.js`) to extract dominant peak frequency, active band, centroid, and pulse rate and rank matching species calls.
+  - **3-Step Trait Key**: Filter fauna interactively by body covering/group, diet/guild, and activity/climate.
+- **Life List & Side-by-Side Comparison**: Mark observed species (`Spotted`) with a filterable drawer tag, pin any two species to compare lineage divergence rank, habitat, diet, anatomy, and vocal frequencies side by side.
+- **Personal Custom Entries (`Add Animal`)**: Record comprehensive, non-duplicating local entries across Taxonomy, Habitat & Climate, Diet & Ecology, Anatomy & Behavior, Media & Bioacoustics, and Reference Links—with optional **Auto-fill from GBIF & Wikipedia**, **Record Mic**, **Detect Freq**, and **Export / Import JSON** field packs (`localStorage` & `IndexedDB`).
+- **Authentic Wildlife Audio**: 66 verified local recordings in `audio/` with per-animal audio scopes inside Explore dossiers and persistent drawer transport controls (`Pause`, `Stop`).
+- **Offline PWA & Themes**: Installable manifest + Service Worker shell caching (`manifest.webmanifest`, `sw.js`), Light/Dark/System modes, `Editorial` & `Glossy` surfaces, and 7 color palettes.
 
 ## Project Structure
 
 ```text
 .
-├── index.html          # Main application entry point
-├── css/                # Theme palettes, layout rules, and glassmorphism styles
-├── js/                 # Application logic, catalog datasets, and audio player
-├── audio/              # Verified wildlife audio recordings (.ogg, .oga, .mp3, .wav)
-├── dev-server.js       # Zero-dependency local Node.js static dev server
-├── package.json        # Local dev scripts and metadata
-├── _headers            # Cloudflare Pages cache & security headers
+├── index.html            # Main application entry point
+├── manifest.webmanifest  # Installable PWA manifest
+├── sw.js                 # Service worker for offline app shell & audio caching
+├── assets/               # App icon and static vector branding
+├── css/                  # Theme palettes, layout rules, Editorial & Glossy styles
+├── js/                   # Core app, catalog datasets, Field Lab, DSP analyzer & stores
+├── audio/                # Verified wildlife audio recordings (.ogg, .oga, .mp3, .wav)
+├── dev-server.js         # Zero-dependency local Node.js static dev server
+├── package.json          # Local dev scripts and metadata
+├── _headers              # Cloudflare Pages cache & security headers
 └── README.md
 ```
 

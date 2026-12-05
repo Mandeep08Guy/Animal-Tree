@@ -19,6 +19,9 @@ import {
   resolvePlayableAudioSource,
   getFallbackEmojiForCategory
 } from './customSpeciesStore.js';
+import { fieldStore } from './fieldStore.js';
+import { FieldLabController } from './fieldLab.js';
+import { analyzeAudioSource, isMicRecordingSupported, createMicRecorder } from './soundAnalyzer.js';
 
 export const IUCN_STATUS_MAP = {
   CR: { code: "CR", name: "Critically Endangered", desc: "Facing an extremely high risk of extinction in the wild.", class: "status-CR" },
@@ -46,6 +49,15 @@ class TerraFaunaApp {
     this.activeIucnFilter = null;
     this.activeDecodedSpecies = VERIFIED_SPECIES_CATALOG[0];
     this.activeModalSpeciesId = null;
+    this.customMicRecorder = null;
+    this.isRecordingCustomAudio = false;
+    this.fieldLab = new FieldLabController({
+      getCatalog: () => this.getCombinedCatalog(),
+      onInspectSpecies: (id) => this.openSpeciesModal(id),
+      onPlaySpecies: (id) => this.playSpeciesAudioById(id),
+      onTransferAudioToCustom: (file, detectedBand) => this.receiveAudioFromFieldLab(file, detectedBand),
+      onSetModalOpen: (modalEl, isOpen) => this.setModalOpen(modalEl, isOpen)
+    });
   }
 
   getCombinedCatalog() {
@@ -60,6 +72,11 @@ class TerraFaunaApp {
     this.setupBioacousticsLab();
     this.setupCustomSpeciesManager();
     this.setupModals();
+    this.fieldLab.init();
+
+    if ('serviceWorker' in navigator && /^https?:$/i.test(window.location.protocol)) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
 
     motionEffects.init();
 
@@ -147,10 +164,13 @@ class TerraFaunaApp {
     }
 
     const matchesOpenModal = Boolean(this.activeModalSpeciesId && track?.id === this.activeModalSpeciesId);
+    const quizStatusEl = document.getElementById('quiz-audio-status');
+    const isQuizTrack = track?.id === 'quiz-mystery';
 
     if (status === 'playing') {
       if (statusEl) statusEl.textContent = `Playing · ${trackLabel}`;
       if (oscEl && matchesOpenModal) oscEl.textContent = 'Playing';
+      if (quizStatusEl && isQuizTrack) quizStatusEl.textContent = 'Playing sample...';
       if (pauseBtn) {
         pauseBtn.disabled = false;
         pauseBtn.textContent = 'Pause';
@@ -168,6 +188,7 @@ class TerraFaunaApp {
     } else if (status === 'paused') {
       if (statusEl) statusEl.textContent = `Paused · ${trackLabel}`;
       if (oscEl && matchesOpenModal) oscEl.textContent = 'Paused';
+      if (quizStatusEl && isQuizTrack) quizStatusEl.textContent = 'Paused';
       if (pauseBtn) {
         pauseBtn.disabled = false;
         pauseBtn.textContent = 'Resume';
@@ -201,6 +222,9 @@ class TerraFaunaApp {
       document.querySelectorAll('.sound-card, .species-card').forEach(c => c.classList.remove('playing-audio'));
       if (oscEl && (oscEl.textContent === 'Playing' || oscEl.textContent === 'Paused')) {
         oscEl.textContent = 'Ready';
+      }
+      if (quizStatusEl && quizStatusEl.textContent !== 'Playback unavailable') {
+        quizStatusEl.textContent = 'Ready';
       }
       this.revokeActivePlaybackBlobUrl();
     }
@@ -386,6 +410,9 @@ class TerraFaunaApp {
     motionEffects.setupScrollObserver();
     motionEffects.onTabChanged(targetTab);
     motionEffects.mascotReact('tab_switch');
+    if (targetTab === 'tab-lab') {
+      this.fieldLab?.onLabTabActivated();
+    }
     bioacoustics.syncVisualizerLoop();
   }
 
@@ -417,6 +444,13 @@ class TerraFaunaApp {
       customFilterBtn.textContent = `My Device (${customTotal})`;
     }
 
+    const spottedCount = fieldStore.getSpottedCount();
+    const spottedFilterBtn = document.getElementById('filter-btn-spotted');
+    if (spottedFilterBtn) {
+      spottedFilterBtn.style.display = spottedCount > 0 ? '' : 'none';
+      spottedFilterBtn.textContent = `Spotted (${spottedCount})`;
+    }
+
     const dbBadge = document.getElementById('drawer-db-count-badge');
     if (dbBadge) dbBadge.textContent = String(total);
 
@@ -425,9 +459,10 @@ class TerraFaunaApp {
 
     const specLabelEl = document.getElementById('hud-specimen-label');
     if (specLabelEl) {
-      specLabelEl.textContent = customTotal > 0
+      const baseText = customTotal > 0
         ? `${globalTotal} global + ${customTotal} on this device`
         : 'Verified Cataloged Taxa';
+      specLabelEl.textContent = spottedCount > 0 ? `${baseText} · ${spottedCount} spotted` : baseText;
     }
 
     const diaEl = document.getElementById('hud-dialect-count');
@@ -495,6 +530,7 @@ class TerraFaunaApp {
           </div>
           <div class="drawer-db-row-badges">
             ${sp.isCustomLocal ? `<span class="drawer-db-local-pill" title="Saved in your browser storage only">Local</span>` : ''}
+            ${fieldStore.isSpotted(spKey) ? `<span class="drawer-db-local-pill" title="Marked spotted in your Life List">Spotted</span>` : ''}
             ${hasAudio ? `<span class="drawer-db-audio-dot" title="Wildlife audio recording"></span>` : ''}
             <span class="drawer-db-iucn ${iucn.class}">${iucn.code}</span>
           </div>
@@ -792,6 +828,9 @@ class TerraFaunaApp {
         if (target === 'custom') {
           return Boolean(s.isCustomLocal);
         }
+        if (target === 'spotted') {
+          return fieldStore.isSpotted(s.id || s.scientificName);
+        }
         if (target === 'domestic') {
           return Boolean(s.isDomestic);
         }
@@ -849,7 +888,12 @@ class TerraFaunaApp {
       if (hasActiveState) {
         const parts = [];
         if (this.activeSearchQuery) parts.push(`"${this.activeSearchQuery}"`);
-        if (this.activeFilter && this.activeFilter !== 'all') parts.push(this.activeFilter);
+        if (this.activeFilter && this.activeFilter !== 'all') {
+          const niceFilter = this.activeFilter === 'spotted'
+            ? 'Spotted (Life List)'
+            : (this.activeFilter === 'custom' ? 'My Device' : this.activeFilter);
+          parts.push(niceFilter);
+        }
         if (this.activeIucnFilter) parts.push(`IUCN ${this.activeIucnFilter}`);
         exploreSummary.textContent = `Showing ${filtered.length} of ${totalCount} (${parts.join(' · ')})`;
         exploreBar.style.display = 'flex';
@@ -1200,6 +1244,15 @@ class TerraFaunaApp {
               <button type="button" id="btn-stop-audio" class="btn-secondary" style="display: ${(isThisPlaying || isThisPaused) ? 'inline-flex' : 'none'};" ${(isThisPlaying || isThisPaused) ? '' : 'disabled'}>Stop</button>
             </div>
           ` : ''}
+          <div class="modal-field-actions">
+            <button type="button" class="custom-mini-btn btn-modal-spotted${fieldStore.isSpotted(modalSpKey) ? ' is-active' : ''}">
+              ${fieldStore.isSpotted(modalSpKey) ? 'Spotted (Life List)' : 'Mark Spotted'}
+            </button>
+            <button type="button" class="custom-mini-btn btn-modal-compare${this.fieldLab.isInCompare(modalSpKey) ? ' is-active' : ''}">
+              ${this.fieldLab.isInCompare(modalSpKey) ? 'In Compare' : '+ Compare'}
+            </button>
+            ${species.isFromLiveGbif ? `<button type="button" class="custom-mini-btn btn-modal-save-gbif">Save to My Device</button>` : ''}
+          </div>
           ${species.isCustomLocal ? `
             <div class="modal-local-actions">
               <button type="button" class="btn-secondary btn-modal-edit-local">Edit Entry</button>
@@ -1420,6 +1473,67 @@ class TerraFaunaApp {
         ` : ''}
       </div>
     `;
+
+    // Hook Field Actions: Life-List Spotted toggle, Compare tray toggle, & GBIF local save
+    const spottedBtn = bodyEl.querySelector('.btn-modal-spotted');
+    if (spottedBtn) {
+      spottedBtn.addEventListener('click', () => {
+        const res = fieldStore.toggleSpotted(modalSpKey);
+        spottedBtn.classList.toggle('is-active', res.spotted);
+        spottedBtn.textContent = res.spotted ? 'Spotted (Life List)' : 'Mark Spotted';
+        this.updateDatabaseStats();
+        if (this.activeFilter === 'spotted') this.applyFaunaFilter();
+        else this.renderDrawerDatabaseResults(this.currentSpeciesList);
+      });
+    }
+
+    const compareBtn = bodyEl.querySelector('.btn-modal-compare');
+    if (compareBtn) {
+      compareBtn.addEventListener('click', () => {
+        const active = this.fieldLab.toggleCompare(modalSpKey);
+        compareBtn.classList.toggle('is-active', active);
+        compareBtn.textContent = active ? 'In Compare' : '+ Compare';
+      });
+    }
+
+    const saveGbifBtn = bodyEl.querySelector('.btn-modal-save-gbif');
+    if (saveGbifBtn && species.isFromLiveGbif) {
+      saveGbifBtn.addEventListener('click', async () => {
+        saveGbifBtn.disabled = true;
+        saveGbifBtn.textContent = 'Saving...';
+        try {
+          const res = await customSpeciesStore.addOrUpdateAsync({
+            commonName: species.commonName,
+            scientificName: species.scientificName,
+            category: bioService.mapTaxonomyToGroup(species.taxonomy),
+            iucnStatus: 'DD',
+            order: species.taxonomy?.order || '',
+            family: species.taxonomy?.family || '',
+            description: species.wikipediaSummary || 'Live GBIF taxonomy record saved locally.',
+            nativeRegions: species.tropicalHabitat?.nativeRegions?.join(', ') || '',
+            biomes: species.tropicalHabitat?.biomes?.join(', ') || '',
+            trophicLevel: species.dietAndTrophic?.trophicLevel || '',
+            dietCategory: species.dietAndTrophic?.dietCategory || '',
+            integument: species.anatomyAndPhysiology?.integument || '',
+            imageUrl: safeImageUrl || '',
+            attachedLinks: species.gbifKey
+              ? [{ label: 'GBIF Species Page', url: `https://www.gbif.org/species/${species.gbifKey}` }]
+              : []
+          });
+          if (res.ok) {
+            saveGbifBtn.textContent = 'Saved on Device';
+            saveGbifBtn.classList.add('is-active');
+            this.refreshCustomAndCatalogViews();
+          } else {
+            saveGbifBtn.disabled = false;
+            saveGbifBtn.textContent = 'Save failed';
+          }
+        } catch {
+          saveGbifBtn.disabled = false;
+          saveGbifBtn.textContent = 'Save to My Device';
+        }
+      });
+    }
 
     // Hook local entry management actions if custom entry
     const editLocalBtn = bodyEl.querySelector('.btn-modal-edit-local');
@@ -1917,8 +2031,10 @@ class TerraFaunaApp {
       sanitizeHttpUrl(trimmed)
     ));
 
+    const detectBtn = document.getElementById('btn-detect-custom-freq');
     if (!isAllowed) {
       bar.style.display = 'none';
+      if (detectBtn) detectBtn.style.display = 'none';
       player.removeAttribute('src');
       player.load();
       return;
@@ -1930,9 +2046,41 @@ class TerraFaunaApp {
     player.src = trimmed;
     lblEl.textContent = sourceLabel || 'Audio ready';
     bar.style.display = 'flex';
+    if (detectBtn) detectBtn.style.display = 'inline-flex';
+  }
+
+  receiveAudioFromFieldLab(file, detectedBand = '') {
+    if (!file) return;
+    this.pendingAudioFile = file;
+    this.keptExistingAudioSource = '';
+    this.keptExistingAudioName = file.name || 'Recorded audio';
+    const audioUrlInput = document.getElementById('custom-audio-url');
+    if (audioUrlInput) audioUrlInput.value = '';
+    const freqInput = document.getElementById('custom-freq-range');
+    if (freqInput && detectedBand && !freqInput.value.trim()) {
+      freqInput.value = detectedBand;
+    }
+    const previewBlob = URL.createObjectURL(file);
+    this.updateCustomAudioPreview(previewBlob, `From Field Lab: ${file.name}`, true);
+    this.switchToTab('tab-custom', { closeDrawer: true });
+    this.setCustomFormFeedback('Attached recorded audio from Field Lab. Complete the animal details and click Save.');
+    document.getElementById('custom-common-name')?.focus();
   }
 
   resetCustomForm({ preserveFeedback = false } = {}) {
+    if (this.isRecordingCustomAudio && this.customMicRecorder) {
+      this.customMicRecorder.cancel();
+      this.isRecordingCustomAudio = false;
+      this.customMicRecorder = null;
+      const recBtn = document.getElementById('btn-record-custom-audio');
+      const recTimer = document.getElementById('custom-rec-timer');
+      if (recBtn) {
+        recBtn.disabled = false;
+        recBtn.classList.remove('is-recording');
+        recBtn.innerHTML = '<span>Record Mic</span>';
+      }
+      if (recTimer) recTimer.textContent = '';
+    }
     const form = document.getElementById('custom-animal-form');
     if (!form) return;
     form.reset();
@@ -2206,6 +2354,209 @@ class TerraFaunaApp {
       });
     }
 
+    // Direct microphone capture inside Add Animal
+    const recordCustomBtn = document.getElementById('btn-record-custom-audio');
+    const customRecTimer = document.getElementById('custom-rec-timer');
+    if (recordCustomBtn) {
+      if (!isMicRecordingSupported()) {
+        recordCustomBtn.disabled = true;
+        recordCustomBtn.title = 'Microphone recording unavailable in this browser';
+      }
+      recordCustomBtn.addEventListener('click', async () => {
+        if (this.isRecordingCustomAudio && this.customMicRecorder) {
+          try {
+            recordCustomBtn.disabled = true;
+            const recFile = await this.customMicRecorder.stop();
+            this.isRecordingCustomAudio = false;
+            this.customMicRecorder = null;
+            recordCustomBtn.disabled = false;
+            recordCustomBtn.classList.remove('is-recording');
+            recordCustomBtn.innerHTML = '<span>Record Mic</span>';
+            if (customRecTimer) customRecTimer.textContent = '';
+
+            this.pendingAudioFile = recFile;
+            this.keptExistingAudioSource = '';
+            this.keptExistingAudioName = recFile.name;
+            if (audioUrlInput) audioUrlInput.value = '';
+            const previewBlob = URL.createObjectURL(recFile);
+            this.updateCustomAudioPreview(previewBlob, `Recorded clip (${Math.max(1, Math.round(recFile.size / 1024))} KB)`, true);
+            this.setCustomFormFeedback('Mic recording attached. Click Detect Freq to measure its frequency band.');
+          } catch (err) {
+            this.isRecordingCustomAudio = false;
+            this.customMicRecorder = null;
+            recordCustomBtn.disabled = false;
+            recordCustomBtn.classList.remove('is-recording');
+            recordCustomBtn.innerHTML = '<span>Record Mic</span>';
+            if (customRecTimer) customRecTimer.textContent = '';
+            this.setCustomFormFeedback(err?.message || 'Microphone capture failed.', true);
+          }
+          return;
+        }
+
+        try {
+          this.customMicRecorder = createMicRecorder({
+            onTick: (sec) => {
+              const m = Math.floor(sec / 60);
+              const s = String(sec % 60).padStart(2, '0');
+              if (customRecTimer) customRecTimer.textContent = `REC ${m}:${s}`;
+            }
+          });
+          await this.customMicRecorder.start();
+          this.isRecordingCustomAudio = true;
+          recordCustomBtn.classList.add('is-recording');
+          recordCustomBtn.innerHTML = '<span>Stop Rec</span>';
+          this.setCustomFormFeedback('Recording audio from microphone... Click Stop Rec when finished.');
+        } catch (err) {
+          this.isRecordingCustomAudio = false;
+          this.customMicRecorder = null;
+          this.setCustomFormFeedback(err?.message || 'Microphone access denied or unavailable.', true);
+        }
+      });
+    }
+
+    // FFT frequency auto-detect for custom audio
+    const detectFreqBtn = document.getElementById('btn-detect-custom-freq');
+    if (detectFreqBtn) {
+      detectFreqBtn.addEventListener('click', async () => {
+        try {
+          detectFreqBtn.disabled = true;
+          detectFreqBtn.textContent = 'Analyzing...';
+          let src = this.pendingAudioFile;
+          if (!src && this.keptExistingAudioSource) {
+            const resolved = await resolvePlayableAudioSource(this.keptExistingAudioSource);
+            src = resolved.url;
+          }
+          if (!src && audioUrlInput?.value.trim()) {
+            src = sanitizeHttpUrl(audioUrlInput.value.trim());
+          }
+          const feat = await analyzeAudioSource(src);
+          if (feat && feat.label) {
+            document.getElementById('custom-freq-range').value = feat.label;
+            this.setCustomFormFeedback(`Detected dominant ${feat.dominantHz} Hz (active band: ${feat.label}).`);
+          }
+        } catch (err) {
+          this.setCustomFormFeedback(err?.message || 'Could not measure frequency for this audio source.', true);
+        } finally {
+          detectFreqBtn.disabled = false;
+          detectFreqBtn.textContent = 'Detect Freq';
+        }
+      });
+    }
+
+    // Auto-fill taxonomy, summary & photo from GBIF + Wikipedia
+    const autofillBtn = document.getElementById('btn-autofill-custom-taxa');
+    if (autofillBtn) {
+      autofillBtn.addEventListener('click', async () => {
+        const sciVal = document.getElementById('custom-scientific-name')?.value.trim() || '';
+        const commonVal = document.getElementById('custom-common-name')?.value.trim() || '';
+        const query = sciVal || commonVal;
+        if (!query || query.length < 2) {
+          this.setCustomFormFeedback('Type a Common Name or Scientific Name first to auto-fill.', true);
+          document.getElementById('custom-common-name')?.focus();
+          return;
+        }
+        try {
+          autofillBtn.disabled = true;
+          autofillBtn.textContent = 'Looking up...';
+          const info = await bioService.lookupTaxonAutofill(query);
+          const setIfBlank = (id, val) => {
+            const el = document.getElementById(id);
+            if (el && val && !el.value.trim()) el.value = val;
+          };
+          setIfBlank('custom-common-name', info.commonName);
+          setIfBlank('custom-scientific-name', info.scientificName);
+          setIfBlank('custom-order', info.order);
+          setIfBlank('custom-family', info.family);
+          setIfBlank('custom-description', info.description);
+          const catEl = document.getElementById('custom-category');
+          if (catEl && catEl.value === 'Animalia' && info.category) {
+            catEl.value = info.category;
+          }
+          if (info.imageUrl && !this.customUploadedImageData && !document.getElementById('custom-image-url')?.value.trim()) {
+            document.getElementById('custom-image-url').value = info.imageUrl;
+            this.updateCustomPhotoPreview(info.imageUrl, 'Auto-filled Wikipedia photo');
+          }
+          if (info.linkUrl) {
+            const firstRow = document.querySelector('#custom-links-list .custom-link-row');
+            const firstUrl = firstRow?.querySelector('.custom-link-url');
+            const firstLbl = firstRow?.querySelector('.custom-link-label');
+            if (firstRow && firstUrl && !firstUrl.value.trim()) {
+              firstUrl.value = info.linkUrl;
+              if (firstLbl && !firstLbl.value.trim()) firstLbl.value = info.linkLabel || 'Reference';
+            }
+          }
+          this.setCustomFormFeedback('Auto-filled verified GBIF / Wikipedia details into empty fields.');
+        } catch (err) {
+          this.setCustomFormFeedback(err?.message || 'Auto-fill lookup unavailable offline.', true);
+        } finally {
+          autofillBtn.disabled = false;
+          autofillBtn.textContent = 'Auto-fill from GBIF';
+        }
+      });
+    }
+
+    // Export / Import Portable JSON Field Pack
+    const exportBtn = document.getElementById('btn-export-custom-pack');
+    const importBtn = document.getElementById('btn-import-custom-pack');
+    const importFileInput = document.getElementById('custom-import-file');
+
+    if (exportBtn) {
+      exportBtn.addEventListener('click', async () => {
+        try {
+          exportBtn.disabled = true;
+          exportBtn.textContent = 'Exporting...';
+          const species = await customSpeciesStore.exportPortableEntriesAsync();
+          const lifeList = fieldStore.loadLifeList();
+          const pack = {
+            version: 1,
+            app: 'TerraFauna',
+            exportedAt: new Date().toISOString(),
+            species,
+            lifeList
+          };
+          const blob = new Blob([JSON.stringify(pack, null, 2)], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `terrafauna-field-pack-${new Date().toISOString().slice(0, 10)}.json`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          this.setCustomFormFeedback(`Exported ${species.length} local species & ${Object.keys(lifeList).length} life-list sightings.`);
+        } catch {
+          this.setCustomFormFeedback('Could not build field pack export.', true);
+        } finally {
+          exportBtn.disabled = false;
+          exportBtn.textContent = 'Export';
+        }
+      });
+    }
+
+    if (importBtn && importFileInput) {
+      importBtn.addEventListener('click', () => importFileInput.click());
+      importFileInput.addEventListener('change', async () => {
+        const file = importFileInput.files?.[0];
+        importFileInput.value = '';
+        if (!file) return;
+        try {
+          const text = await file.text();
+          const parsed = JSON.parse(text);
+          const speciesArr = Array.isArray(parsed) ? parsed : (parsed?.species || []);
+          const res = await customSpeciesStore.importPortableEntriesAsync(speciesArr);
+          const sightingsAdded = parsed?.lifeList ? fieldStore.mergeLifeList(parsed.lifeList) : 0;
+          if (!res.ok) {
+            this.setCustomFormFeedback(res.error || 'Import failed.', true);
+            return;
+          }
+          this.refreshCustomAndCatalogViews();
+          this.setCustomFormFeedback(`Imported ${res.added} new, ${res.updated} updated species, and ${sightingsAdded} sightings.`);
+        } catch {
+          this.setCustomFormFeedback('Invalid JSON field pack file.', true);
+        }
+      });
+    }
+
     const addLinkBtn = document.getElementById('btn-add-custom-link');
     if (addLinkBtn) {
       addLinkBtn.addEventListener('click', () => {
@@ -2418,7 +2769,7 @@ class TerraFaunaApp {
       listEl.innerHTML = `
         <div class="custom-empty-state">
           No custom animals saved on this device yet.<br>
-          Use the form on the left to save entries with descriptions and attached links privately in this browser's storage.
+          Use the Add Animal form to save species with traits, photos, links, and field audio locally on this device.
         </div>
       `;
       return;
@@ -2497,6 +2848,9 @@ class TerraFaunaApp {
       this.activeModalSpeciesId = null;
       bioacoustics.attachCanvases(null, null);
     }
+    if (!isOpen) {
+      this.fieldLab?.onModalClosed(modalEl.id);
+    }
     const anyOpen = !!document.querySelector('.modal-overlay.open');
     document.body.classList.toggle('modal-open', anyOpen);
     motionEffects.setModalPaused(anyOpen);
@@ -2517,6 +2871,8 @@ class TerraFaunaApp {
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         if (speciesModal?.classList.contains('open')) this.setModalOpen(speciesModal, false);
+        const compareModal = document.getElementById('compare-modal');
+        if (compareModal?.classList.contains('open')) this.setModalOpen(compareModal, false);
       }
     });
   }

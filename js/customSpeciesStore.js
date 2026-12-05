@@ -525,6 +525,114 @@ class CustomSpeciesStore {
       return { ok: false, error: 'Could not clear browser storage.', entries: this.loadAll() };
     }
   }
+
+  async exportPortableEntriesAsync() {
+    const entries = this.loadAll();
+    const out = [];
+    for (const sp of entries) {
+      const cloned = JSON.parse(JSON.stringify(sp));
+      const rawAudio = cloned?.bioacoustics?.originalAudioUrl || '';
+      if (typeof rawAudio === 'string' && rawAudio.startsWith('idb-audio:')) {
+        try {
+          const clip = await getAudioClipFromIdb(rawAudio);
+          if (clip && clip.blob) {
+            cloned.bioacoustics.originalAudioUrl = await readBlobAsDataUrl(clip.blob);
+            cloned.bioacoustics.audioFileName = clip.name || cloned.bioacoustics.audioFileName || 'exported-audio';
+          } else {
+            cloned.bioacoustics.originalAudioUrl = null;
+          }
+        } catch {
+          cloned.bioacoustics.originalAudioUrl = null;
+        }
+      }
+      out.push(cloned);
+    }
+    return out;
+  }
+
+  async importPortableEntriesAsync(rawEntries) {
+    if (!Array.isArray(rawEntries)) {
+      return { ok: false, error: 'Invalid pack format: missing species list.', added: 0, updated: 0 };
+    }
+    const current = this.loadAll();
+    const byId = new Map(current.map((item) => [item.id, item]));
+    let added = 0;
+    let updated = 0;
+
+    for (const raw of rawEntries) {
+      if (!raw || typeof raw !== 'object' || !String(raw.commonName || '').trim()) continue;
+      const candidateId = (typeof raw.id === 'string' && /^custom-[a-z0-9_-]{3,80}$/i.test(raw.id))
+        ? raw.id
+        : `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+      const rawLinks = Array.isArray(raw.attachedLinks) ? raw.attachedLinks : [];
+      let importedAudioUrl = '';
+      const rawAudioStr = sanitizeAudioSource(raw.bioacoustics?.originalAudioUrl || '');
+      const rawAudioName = String(raw.bioacoustics?.audioFileName || '').trim();
+
+      if (rawAudioStr && rawAudioStr.startsWith('data:audio/')) {
+        try {
+          const commaIdx = rawAudioStr.indexOf(',');
+          const header = rawAudioStr.slice(0, commaIdx);
+          const b64 = rawAudioStr.slice(commaIdx + 1);
+          const mime = (header.match(/^data:([^;]+);/i) || [])[1] || 'audio/webm';
+          const bin = atob(b64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          const blob = new Blob([bytes], { type: mime });
+          const file = new File([blob], rawAudioName || 'imported-audio.webm', { type: mime });
+          importedAudioUrl = await saveUploadedAudioFile(candidateId, file);
+        } catch {
+          importedAudioUrl = '';
+        }
+      } else if (rawAudioStr && !rawAudioStr.startsWith('idb-audio:')) {
+        importedAudioUrl = rawAudioStr;
+      }
+
+      const normalized = buildNormalizedEntry(
+        {
+          commonName: raw.commonName,
+          scientificName: raw.scientificName,
+          category: raw.customCategory || 'Animalia',
+          iucnStatus: raw.iucnStatus || 'LC',
+          order: raw.taxonomy?.order || '',
+          family: raw.taxonomy?.family || '',
+          description: raw.wikipediaSummary || 'Imported wildlife note.',
+          nativeRegions: Array.isArray(raw.tropicalHabitat?.nativeRegions) ? raw.tropicalHabitat.nativeRegions.join(', ') : '',
+          biomes: Array.isArray(raw.tropicalHabitat?.biomes) ? raw.tropicalHabitat.biomes.join(', ') : '',
+          temperatureRange: raw.tropicalHabitat?.temperatureRange || '',
+          elevation: raw.tropicalHabitat?.elevation || '',
+          trophicLevel: raw.dietAndTrophic?.trophicLevel || '',
+          dietCategory: raw.dietAndTrophic?.dietCategory || '',
+          preyTypes: Array.isArray(raw.dietAndTrophic?.preyTypes) ? raw.dietAndTrophic.preyTypes.join(', ') : '',
+          digestiveAdaptation: raw.dietAndTrophic?.digestiveAdaptation || '',
+          integument: raw.anatomyAndPhysiology?.integument || '',
+          respiration: raw.anatomyAndPhysiology?.respiration || '',
+          thermoregulation: raw.anatomyAndPhysiology?.thermoregulation || '',
+          dentition: raw.anatomyAndPhysiology?.dentition || '',
+          activityRhythm: raw.ethologyAndSocial?.activityRhythm || '',
+          socialStructure: raw.ethologyAndSocial?.socialStructure || '',
+          imageUrl: raw.wikipediaImage || '',
+          audioUrl: importedAudioUrl,
+          audioFileName: rawAudioName,
+          signalType: raw.bioacoustics?.communicationType || '',
+          frequencyRange: raw.bioacoustics?.frequencyRangeHz || '',
+          callFunction: raw.bioacoustics?.acousticFunction || '',
+          attachedLinks: rawLinks
+        },
+        byId.get(candidateId) || null,
+        candidateId
+      );
+
+      if (byId.has(candidateId)) updated += 1;
+      else added += 1;
+      byId.set(candidateId, normalized);
+    }
+
+    const merged = Array.from(byId.values());
+    const res = this.saveAll(merged);
+    return { ...res, added, updated, entries: merged };
+  }
 }
 
 export const customSpeciesStore = new CustomSpeciesStore();

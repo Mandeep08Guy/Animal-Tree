@@ -26,7 +26,8 @@
     })();
   </script>
   <title>TerraFauna — Living Zoological Atlas</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Cpath d='M14 25V12' stroke='%2310b981' stroke-width='2.4' stroke-linecap='round'/%3E%3Cpath d='M14 14C8 14 4 9 4 4C9 4 14 8 14 14Z' fill='%2310b981'/%3E%3Cpath d='M14 11C19 11 24 7 24 3C19 3 14 7 14 11Z' fill='%2306b6d4'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
+  <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="css/styles.css">
   <link rel="modulepreload" href="js/app.js">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -90,6 +91,7 @@
         <div class="drawer-section-label">Workspace</div>
         <nav class="nav-tabs drawer-nav-tabs" id="main-nav-tabs" aria-label="Primary workspace views">
           <button class="nav-btn active" data-tab="tab-fauna">Explore</button>
+          <button class="nav-btn" data-tab="tab-lab">Field Lab</button>
           <button class="nav-btn" data-tab="tab-custom">Add Animal</button>
         </nav>
 
@@ -191,6 +193,7 @@
           <div class="filter-tags" id="fauna-filter-tags">
             <button class="tag-btn active" data-filter="all" id="filter-btn-all">All</button>
             <button class="tag-btn" data-filter="custom" id="filter-btn-custom" style="display: none;">My Device (0)</button>
+            <button class="tag-btn" data-filter="spotted" id="filter-btn-spotted" style="display: none;">Spotted (0)</button>
             <button class="tag-btn" data-filter="domestic">Domestic &amp; Breeds</button>
             <button class="tag-btn" data-filter="Mammalia">Mammals</button>
             <button class="tag-btn" data-filter="Cetacea">Whales &amp; Dolphins</button>
@@ -268,6 +271,119 @@
     </section>
 
     <!-- ========================================== -->
+    <!-- TAB 2: INTERACTIVE FIELD LAB (QUIZ, MATCHER & KEY) -->
+    <!-- ========================================== -->
+    <section id="tab-lab" class="tab-pane">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Wildlife Field Lab</h2>
+          <p class="section-desc">Train by ear on verified calls, analyze live mic or clip frequencies, and key out species by traits.</p>
+        </div>
+        <div class="lab-subnav" id="field-lab-subnav" role="tablist" aria-label="Field Lab tools">
+          <button type="button" class="lab-sub-btn active" data-lab-pane="lab-pane-quiz">Call ID Quiz</button>
+          <button type="button" class="lab-sub-btn" data-lab-pane="lab-pane-matcher">Sound Matcher</button>
+          <button type="button" class="lab-sub-btn" data-lab-pane="lab-pane-key">Trait Key</button>
+        </div>
+      </div>
+
+      <!-- Tool 1: Blind Wildlife Call Quiz -->
+      <div class="glass-panel lab-subpane active" id="lab-pane-quiz">
+        <div class="lab-toolbar">
+          <div class="lab-stats-pill" id="quiz-stats-strip">Score: 0/0 (0%) · Streak: 0 · Best: 0</div>
+          <div class="lab-toolbar-actions">
+            <button type="button" class="btn-primary" id="btn-quiz-play">Play Sample</button>
+            <button type="button" class="btn-secondary" id="btn-quiz-next">Next Call</button>
+            <button type="button" class="custom-mini-btn" id="btn-quiz-reset-stats">Reset Score</button>
+          </div>
+        </div>
+
+        <div class="lab-clues-bar" id="quiz-clues-bar"></div>
+
+        <div class="explore-scopes-grid" style="margin: 0.85rem 0 1rem;">
+          <div class="explore-scope-card modal-scope-card">
+            <div class="explore-scope-label">Oscilloscope · <span id="quiz-audio-status">Ready</span></div>
+            <canvas id="quiz-canvas-oscilloscope" width="520" height="100"></canvas>
+          </div>
+          <div class="explore-scope-card modal-scope-card">
+            <div class="explore-scope-label">Spectrogram</div>
+            <canvas id="quiz-canvas-spectrogram" width="520" height="100"></canvas>
+          </div>
+        </div>
+
+        <div class="quiz-options-grid" id="quiz-options-grid"></div>
+        <div class="quiz-feedback-box" id="quiz-feedback-box" style="display: none;"></div>
+      </div>
+
+      <!-- Tool 2: Live Microphone & File Acoustic Frequency Matcher -->
+      <div class="glass-panel lab-subpane" id="lab-pane-matcher">
+        <div class="lab-toolbar">
+          <div class="lab-toolbar-actions">
+            <button type="button" class="btn-primary" id="btn-matcher-record">Record Mic</button>
+            <span class="custom-rec-timer" id="matcher-rec-timer"></span>
+            <input type="file" id="matcher-audio-file" accept="audio/*,.mp3,.ogg,.oga,.wav,.m4a,.aac,.flac,.webm" hidden>
+            <button type="button" class="btn-secondary" id="btn-matcher-upload">Upload Audio</button>
+            <button type="button" class="custom-mini-btn" id="btn-matcher-send-custom" style="display: none;">Use in Add Animal</button>
+          </div>
+          <div class="matcher-level-track" aria-hidden="true">
+            <div class="matcher-level-fill" id="matcher-level-fill"></div>
+          </div>
+        </div>
+
+        <p class="lab-status-note" id="matcher-status-text">Record a call from your microphone or upload an audio clip to inspect its FFT frequency signature and compare against cataloged species.</p>
+
+        <audio id="matcher-preview-player" class="custom-audio-preview-player" controls preload="metadata" style="display: none; margin: 0.65rem 0;"></audio>
+        <div class="matcher-metrics-card" id="matcher-metrics-card" style="display: none;"></div>
+        <div class="matcher-results-list" id="matcher-results-list"></div>
+      </div>
+
+      <!-- Tool 3: 3-Step Trait Identification Key -->
+      <div class="glass-panel lab-subpane" id="lab-pane-key">
+        <div class="key-steps-grid">
+          <div class="key-step-row">
+            <span class="key-step-label">1. Body / Group</span>
+            <div class="key-pills-wrap">
+              <button type="button" class="tag-btn key-pill-btn active" data-key-group="covering" data-key-val="any">Any</button>
+              <button type="button" class="tag-btn key-pill-btn" data-key-group="covering" data-key-val="fur">Fur / Land Mammals</button>
+              <button type="button" class="tag-btn key-pill-btn" data-key-group="covering" data-key-val="feathers">Feathers / Birds</button>
+              <button type="button" class="tag-btn key-pill-btn" data-key-group="covering" data-key-val="scales">Scales / Reptiles</button>
+              <button type="button" class="tag-btn key-pill-btn" data-key-group="covering" data-key-val="skin">Amphibians</button>
+              <button type="button" class="tag-btn key-pill-btn" data-key-group="covering" data-key-val="chitin">Insects</button>
+              <button type="button" class="tag-btn key-pill-btn" data-key-group="covering" data-key-val="aquatic">Marine / Aquatic</button>
+            </div>
+          </div>
+
+          <div class="key-step-row">
+            <span class="key-step-label">2. Diet / Guild</span>
+            <div class="key-pills-wrap">
+              <button type="button" class="tag-btn key-pill-btn active" data-key-group="diet" data-key-val="any">Any</button>
+              <button type="button" class="tag-btn key-pill-btn" data-key-group="diet" data-key-val="carnivore">Carnivore / Predator</button>
+              <button type="button" class="tag-btn key-pill-btn" data-key-group="diet" data-key-val="herbivore">Herbivore / Frugivore</button>
+              <button type="button" class="tag-btn key-pill-btn" data-key-group="diet" data-key-val="insectivore">Insectivore</button>
+              <button type="button" class="tag-btn key-pill-btn" data-key-group="diet" data-key-val="omnivore">Omnivore / Piscivore</button>
+            </div>
+          </div>
+
+          <div class="key-step-row">
+            <span class="key-step-label">3. Activity / Climate</span>
+            <div class="key-pills-wrap">
+              <button type="button" class="tag-btn key-pill-btn active" data-key-group="niche" data-key-val="any">Any</button>
+              <button type="button" class="tag-btn key-pill-btn" data-key-group="niche" data-key-val="diurnal">Diurnal</button>
+              <button type="button" class="tag-btn key-pill-btn" data-key-group="niche" data-key-val="nocturnal">Nocturnal / Crepuscular</button>
+              <button type="button" class="tag-btn key-pill-btn" data-key-group="niche" data-key-val="tropical">Tropical / Savanna / Arid</button>
+              <button type="button" class="tag-btn key-pill-btn" data-key-group="niche" data-key-val="polar_montane">Polar / Montane / Alpine</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="lab-toolbar" style="margin-top: 0.75rem;">
+          <span class="lab-stats-pill" id="key-results-count">0 species matched</span>
+          <button type="button" class="custom-mini-btn" id="btn-key-reset">Reset Key</button>
+        </div>
+        <div class="key-results-grid" id="key-results-grid"></div>
+      </div>
+    </section>
+
+    <!-- ========================================== -->
     <!-- TAB 3: PERSONAL CUSTOM ANIMALS (LOCAL ONLY) -->
     <!-- ========================================== -->
     <section id="tab-custom" class="tab-pane">
@@ -297,7 +413,10 @@
             <input type="hidden" id="custom-edit-id" value="">
 
             <div class="custom-form-section">
-              <div class="custom-form-section-title">Identity &amp; Taxonomy</div>
+              <div class="custom-form-section-title">
+                <span>Identity &amp; Taxonomy</span>
+                <button type="button" class="custom-mini-btn" id="btn-autofill-custom-taxa" title="Look up taxonomy, summary, and photo from GBIF &amp; Wikipedia">Auto-fill from GBIF</button>
+              </div>
               <div class="custom-form-row">
                 <div class="control-group">
                   <label class="control-label" for="custom-common-name">Common Name *</label>
@@ -489,6 +608,10 @@
                     <button type="button" class="btn-secondary custom-upload-btn" id="btn-upload-custom-audio">
                       <span>Upload Audio</span>
                     </button>
+                    <button type="button" class="btn-secondary custom-upload-btn" id="btn-record-custom-audio">
+                      <span>Record Mic</span>
+                    </button>
+                    <span class="custom-rec-timer" id="custom-rec-timer"></span>
                     <span class="custom-photo-or">or</span>
                     <input type="url" id="custom-audio-url" class="text-input" placeholder="Paste https://... audio URL" aria-label="Animal audio URL">
                   </div>
@@ -497,6 +620,7 @@
                       <div class="custom-photo-preview-source" id="custom-audio-source-label">Audio ready</div>
                       <audio id="custom-audio-preview-player" class="custom-audio-preview-player" controls preload="metadata"></audio>
                     </div>
+                    <button type="button" class="custom-mini-btn" id="btn-detect-custom-freq" style="display: none;" title="Measure frequency band from audio clip">Detect Freq</button>
                     <button type="button" class="custom-mini-btn is-danger" id="btn-clear-custom-audio">Remove</button>
                   </div>
                 </div>
@@ -551,9 +675,14 @@
             <div>
               <h3 class="custom-panel-title" id="custom-saved-heading">Saved on This Device (0)</h3>
             </div>
-            <button type="button" class="btn-secondary custom-clear-all-btn" id="btn-clear-all-custom" style="display: none;">
-              Clear All
-            </button>
+            <div class="custom-saved-head-actions">
+              <input type="file" id="custom-import-file" accept=".json,application/json" hidden>
+              <button type="button" class="custom-mini-btn" id="btn-export-custom-pack" title="Export saved custom animals & sightings as JSON">Export</button>
+              <button type="button" class="custom-mini-btn" id="btn-import-custom-pack" title="Import a TerraFauna JSON pack">Import</button>
+              <button type="button" class="btn-secondary custom-clear-all-btn" id="btn-clear-all-custom" style="display: none;">
+                Clear All
+              </button>
+            </div>
           </div>
 
           <div class="custom-saved-list" id="custom-saved-list"></div>
@@ -577,6 +706,29 @@
       <div class="modal-body" id="modal-species-body">
         <!-- Rendered dynamically -->
       </div>
+    </div>
+  </div>
+
+  <!-- Floating Side-by-Side Compare Tray (Hidden when empty) -->
+  <div class="compare-tray-bar" id="compare-tray-bar" style="display: none;" role="region" aria-label="Species comparison tray">
+    <span class="compare-tray-names" id="compare-tray-names"></span>
+    <div class="compare-tray-actions">
+      <button type="button" class="btn-primary compare-tray-btn" id="btn-open-compare-modal">Compare Side by Side</button>
+      <button type="button" class="custom-mini-btn" id="btn-clear-compare-tray">Clear</button>
+    </div>
+  </div>
+
+  <!-- Side-by-Side Species Comparison Modal -->
+  <div class="modal-overlay" id="compare-modal">
+    <div class="modal-content compare-modal-content">
+      <div class="modal-header">
+        <div>
+          <h3 style="font-family: var(--font-cursive); font-size: 1.9rem; font-weight: 700; color: var(--text-title); line-height: 1.15;">Side-by-Side Comparison</h3>
+          <p style="font-size: 0.98rem; color: var(--cyan-400); font-family: var(--font-ink);">Taxonomic split, ecology &amp; bioacoustic comparison</p>
+        </div>
+        <button class="modal-close-btn" id="compare-close-x">&times;</button>
+      </div>
+      <div class="modal-body" id="compare-modal-body"></div>
     </div>
   </div>
 
