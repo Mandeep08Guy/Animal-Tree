@@ -2,6 +2,8 @@
 
 An interactive static web atlas and offline-ready wildlife field lab for comparative zoology, evolutionary taxonomy, IUCN conservation tracking, and real bioacoustic signal analysis.
 
+**Live Demo:** https://animal-tree.mandeepbandla.workers.dev/
+
 ## Overview
 
 TerraFauna organizes curated taxonomic profiles along a scroll-driven botanical evolutionary tree, paired with an interactive database & filter drawer, deep zoological dossiers, live FFT oscilloscope/spectrogram scopes, side-by-side species comparison, life-list sighting tracking, and offline browser storage.
